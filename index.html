@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>3D 축구 시뮬레이터</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #87CEEB; font-family: 'Malgun Gothic', sans-serif; user-select: none; }
+        #canvas-container { position: absolute; top: 0; left: 0; width: 100vw; height: 100vh; }
+        
+        /* HUD 공통 스타일 */
+        .hud-panel { position: absolute; background: rgba(255, 255, 255, 0.9); color: #333; border: 2px solid #6CABDD; border-radius: 10px; padding: 15px; box-sizing: border-box; backdrop-filter: blur(5px); box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        h3 { margin-top: 0; color: #6CABDD; text-align: center; font-size: 16px; border-bottom: 2px solid #6CABDD; padding-bottom: 10px; }
+        
+        /* 좌측 컨트롤 패널 */
+        #hud-left { top: 15px; left: 15px; width: 320px; max-height: calc(100vh - 30px); overflow-y: auto; }
+        #hud-left::-webkit-scrollbar { width: 8px; }
+        #hud-left::-webkit-scrollbar-thumb { background-color: #6CABDD; border-radius: 4px; }
+        
+        /* 우측 데이터 표 */
+        #hud-right { top: 15px; right: 15px; width: 380px; pointer-events: none; }
+        table { width: 100%; border-collapse: collapse; text-align: center; font-size: 13px; margin-top: 10px; }
+        th { border-bottom: 2px solid #6CABDD; padding: 5px; color: #555; font-weight: bold; }
+        td { padding: 8px 5px; border-bottom: 1px solid rgba(108, 171, 221, 0.3); font-weight: bold;}
+        .row-normal { color: #555555; }
+        .row-curve { color: #e03131; }
+        .row-knuckle { color: #1971c2; }
+
+        /* 조작 요소 스타일 */
+        .control-group { margin-bottom: 15px; }
+        label { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 5px; color: #333; font-weight: bold;}
+        input[type=range] { width: 100%; accent-color: #6CABDD; cursor: pointer; }
+        
+        /* 미니맵 */
+        #minimap-container { width: 100%; height: 150px; background: #4caf50; border: 2px solid #6CABDD; position: relative; margin-bottom: 20px; cursor: crosshair; }
+        #minimap-dot { position: absolute; width: 10px; height: 10px; background: #ff0000; border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; border: 1px solid white;}
+        .minimap-goal { position: absolute; bottom: 0; left: 50%; width: 20px; height: 5px; background: white; transform: translateX(-50%); }
+
+        /* 슈팅 버튼 및 옵션 */
+        #btn-shoot { width: 100%; padding: 12px; background: #6CABDD; color: white; border: none; border-radius: 5px; font-size: 16px; font-weight: bold; cursor: pointer; margin-bottom: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.2); transition: 0.2s; }
+        #btn-shoot:hover { background: #5a9bc0; transform: translateY(-2px); }
+        .option-group { margin-bottom: 15px; padding-bottom: 10px; border-bottom: 1px dashed #ccc; }
+        #cam-follow-label { display: flex; align-items: center; justify-content: flex-start; gap: 8px; font-size: 13px; color: #333; cursor: pointer; font-weight: bold; margin-bottom: 10px;}
+        #cam-follow-label input { cursor: pointer; width: 16px; height: 16px; accent-color: #6CABDD; }
+        .anim-speed-label { display: flex; justify-content: space-between; font-size: 13px; color: #e03131; font-weight: bold; margin-bottom: 5px; }
+    </style>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body>
+    <div id="canvas-container"></div>
+
+    <div id="hud-left" class="hud-panel">
+        <h3>⚽ 슛 조건 설정</h3>
+        
+        <button id="btn-shoot">🚀 슈팅 발사!</button>
+        <div class="option-group">
+            <label id="cam-follow-label">
+                <input type="checkbox" id="cam-follow"> 🎥 공 궤적 따라가기 (카메라)
+            </label>
+            <div class="anim-speed-label">
+                <span>▶️ 화면 재생 속도</span>
+                <span><span id="val-animSpeed">1.0</span>x</span>
+            </div>
+            <input type="range" id="animSpeed" min="0.1" max="3.0" value="1.0" step="0.1">
+        </div>
+        
+        <div id="minimap-container" title="클릭하여 슛 위치 지정">
+            <div class="minimap-goal"></div>
+            <div id="minimap-dot" style="bottom: 25%; left: 50%;"></div>
+        </div>
+
+        <div class="control-group"><label>슛 위치 X (거리, m) <span id="val-posX">25</span></label><input type="range" id="posX" min="5" max="100" value="25" step="1"></div>
+        <div class="control-group"><label>슛 위치 Y (좌우, m) <span id="val-posY">0</span></label><input type="range" id="posY" min="-40" max="40" value="0" step="1"></div>
+        <div class="control-group"><label>슛 속도 (물리 엔진, m/s) <span id="val-v0">30</span></label><input type="range" id="v0" min="10" max="50" value="30" step="1"></div>
+        <div class="control-group"><label>발사 각도 (도) <span id="val-angle">20</span></label><input type="range" id="angle" min="0" max="60" value="20" step="1"></div>
+        <div class="control-group"><label>스핀량 (-좌/+우, rps) <span id="val-spin">10</span></label><input type="range" id="spin" min="-20" max="20" value="10" step="1"></div>
+        <div class="control-group"><label>무회전 강도 <span id="val-wobble">1.5</span></label><input type="range" id="wobble" min="0" max="3" value="1.5" step="0.1"></div>
+        <div class="control-group"><label>풍속 (m/s) <span id="val-windSpeed">0</span></label><input type="range" id="windSpeed" min="0" max="15" value="0" step="1"></div>
+        <div class="control-group"><label>풍향 (도) <span id="val-windDir">0</span></label><input type="range" id="windDir" min="0" max="360" value="0" step="1"></div>
+    </div>
+
+    <div id="hud-right" class="hud-panel">
+        <h3>📊 실시간 비행 데이터 분석</h3>
+        <table>
+            <thead>
+                <tr><th>슛 종류</th><th>체공시간<br>(s)</th><th>최고높이<br>(m)</th><th>좌우휨<br>(m)</th><th>최종속도<br>(m/s)</th></tr>
+            </thead>
+            <tbody>
+                <tr class="row-normal"><td>일반 (회색)</td><td id="n-time">-</td><td id="n-height">-</td><td id="n-curve">-</td><td id="n-speed">-</td></tr>
+                <tr class="row-curve"><td>감아차기 (적색)</td><td id="c-time">-</td><td id="c-height">-</td><td id="c-curve">-</td><td id="c-speed">-</td></tr>
+                <tr class="row-knuckle"><td>무회전 (청색)</td><td id="k-time">-</td><td id="k-height">-</td><td id="k-curve">-</td><td id="k-speed">-</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <script>
+        const container = document.getElementById('canvas-container');
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        container.appendChild(renderer.domElement);
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB); 
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.listenToKeyEvents(window);
+
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+        scene.add(ambientLight);
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        dirLight.position.set(50, 100, 50);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 2048;
+        dirLight.shadow.mapSize.height = 2048;
+        scene.add(dirLight);
+
+        const planeGeo = new THREE.PlaneGeometry(150, 200);
+        const planeMat = new THREE.MeshStandardMaterial({ color: 0x4caf50, roughness: 0.8 });
+        const plane = new THREE.Mesh(planeGeo, planeMat);
+        plane.rotation.x = -Math.PI / 2;
+        plane.receiveShadow = true;
+        scene.add(plane);
+
+        const lineGeo = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(-20, 0.05, 0), new THREE.Vector3(-20, 0.05, 16.5),
+            new THREE.Vector3(20, 0.05, 16.5), new THREE.Vector3(20, 0.05, 0)
+        ]);
+        const lineMat = new THREE.LineBasicMaterial({ color: 0xffffff, linewidth: 3 });
+        const penaltyLine = new THREE.Line(lineGeo, lineMat);
+        scene.add(penaltyLine);
+
+        const goalMat = new THREE.MeshStandardMaterial({ color: 0x6CABDD });
+        const postGeo = new THREE.CylinderGeometry(0.1, 0.1, 2.44);
+        const leftPost = new THREE.Mesh(postGeo, goalMat); leftPost.position.set(-3.66, 1.22, 0); leftPost.castShadow = true;
+        const rightPost = new THREE.Mesh(postGeo, goalMat); rightPost.position.set(3.66, 1.22, 0); rightPost.castShadow = true;
+        const crossGeo = new THREE.CylinderGeometry(0.1, 0.1, 7.32);
+        const crossBar = new THREE.Mesh(crossGeo, goalMat); crossBar.rotation.z = Math.PI / 2; crossBar.position.set(0, 2.44, 0); crossBar.castShadow = true;
+        scene.add(leftPost, rightPost, crossBar);
+
+        const ballGeo = new THREE.SphereGeometry(0.3, 32, 32);
+        const normalBall = new THREE.Mesh(ballGeo, new THREE.MeshStandardMaterial({ color: 0x555555 }));
+        const curveBall = new THREE.Mesh(ballGeo, new THREE.MeshStandardMaterial({ color: 0xff0000 }));
+        const knuckleBall = new THREE.Mesh(ballGeo, new THREE.MeshStandardMaterial({ color: 0x0000ff }));
+        normalBall.castShadow = true; curveBall.castShadow = true; knuckleBall.castShadow = true;
+        scene.add(normalBall, curveBall, knuckleBall);
+
+        let lines = [];
+        let paths = { normal: [], curve: [], knuckle: [] };
+        
+        let currentFrame = 0;
+        let isAnimating = false; 
+        
+        function resetCamera() {
+            const px = parseFloat(document.getElementById('posX').value);
+            const py = parseFloat(document.getElementById('posY').value);
+            camera.position.set(py, 5, px + 20);
+            controls.target.set(0, 1.22, 0);
+        }
+
+        function calculatePhysics() {
+            const px = parseFloat(document.getElementById('posX').value);
+            const py = parseFloat(document.getElementById('posY').value);
+            const v0 = parseFloat(document.getElementById('v0').value);
+            const ang = parseFloat(document.getElementById('angle').value) * Math.PI / 180;
+            const spin = parseFloat(document.getElementById('spin').value);
+            const wob = parseFloat(document.getElementById('wobble').value);
+            const ws = parseFloat(document.getElementById('windSpeed').value);
+            const wd = parseFloat(document.getElementById('windDir').value) * Math.PI / 180;
+
+            const dt = 0.016; 
+            const m = 0.43, g = 9.81, rho = 1.225, A = 0.038, Cd = 0.3;
+            const Cm = 0.001; 
+
+            const windV = new THREE.Vector3(-ws * Math.sin(wd), 0, -ws * Math.cos(wd));
+
+            function simulate(type) {
+                let pos = new THREE.Vector3(py, 0, px);
+                let vel = new THREE.Vector3(0, v0 * Math.sin(ang), -v0 * Math.cos(ang));
+                let path = [];
+                let maxHeight = 0, time = 0;
+                
+                for(let i=0; i<400; i++) { 
+                    path.push(pos.clone());
+                    time += dt;
+                    if(pos.y > maxHeight) maxHeight = pos.y;
+                    if(pos.y < 0 && i > 5) break; 
+
+                    let vRel = vel.clone().sub(windV);
+                    let vMag = vRel.length();
+                    
+                    let Fd = vRel.clone().normalize().multiplyScalar(-0.5 * rho * Cd * A * vMag * vMag);
+                    let Fg = new THREE.Vector3(0, -m * g, 0);
+                    let force = Fd.add(Fg);
+
+                    if(type === 'curve') {
+                        let omega = new THREE.Vector3(0, spin * 2 * Math.PI, 0);
+                        let Fm = new THREE.Vector3().crossVectors(omega, vRel).multiplyScalar(Cm);
+                        force.add(Fm);
+                    } else if(type === 'knuckle') {
+                        let Fw = new THREE.Vector3(wob * 2 * Math.sin(15 * time), 0, 0);
+                        force.add(Fw);
+                    }
+
+                    let acc = force.divideScalar(m);
+                    vel.add(acc.multiplyScalar(dt));
+                    pos.add(vel.clone().multiplyScalar(dt));
+                }
+                return { path, time, maxHeight, finalCurve: pos.x - py, finalSpeed: vel.length() };
+            }
+
+            const dataN = simulate('normal');
+            const dataC = simulate('curve');
+            const dataK = simulate('knuckle');
+
+            paths.normal = dataN.path; paths.curve = dataC.path; paths.knuckle = dataK.path;
+
+            document.getElementById('n-time').innerText = dataN.time.toFixed(2);
+            document.getElementById('n-height').innerText = dataN.maxHeight.toFixed(1);
+            document.getElementById('n-curve').innerText = dataN.finalCurve.toFixed(1);
+            document.getElementById('n-speed').innerText = dataN.finalSpeed.toFixed(1);
+
+            document.getElementById('c-time').innerText = dataC.time.toFixed(2);
+            document.getElementById('c-height').innerText = dataC.maxHeight.toFixed(1);
+            document.getElementById('c-curve').innerText = dataC.finalCurve.toFixed(1);
+            document.getElementById('c-speed').innerText = dataC.finalSpeed.toFixed(1);
+
+            document.getElementById('k-time').innerText = dataK.time.toFixed(2);
+            document.getElementById('k-height').innerText = dataK.maxHeight.toFixed(1);
+            document.getElementById('k-curve').innerText = dataK.finalCurve.toFixed(1);
+            document.getElementById('k-speed').innerText = dataK.finalSpeed.toFixed(1);
+
+            drawLines();
+
+            if (!isAnimating && paths.normal.length > 0) {
+                normalBall.position.copy(paths.normal[0]);
+                curveBall.position.copy(paths.curve[0]);
+                knuckleBall.position.copy(paths.knuckle[0]);
+            }
+        }
+
+        function drawLines() {
+            lines.forEach(l => scene.remove(l));
+            lines = [];
+            const createLine = (path, color, isDashed) => {
+                const geo = new THREE.BufferGeometry().setFromPoints(path);
+                const mat = isDashed ? new THREE.LineDashedMaterial({ color, dashSize: 0.5, gapSize: 0.5 }) : new THREE.LineBasicMaterial({ color, linewidth: 2 });
+                const line = new THREE.Line(geo, mat);
+                if(isDashed) line.computeLineDistances();
+                scene.add(line);
+                lines.push(line);
+            };
+            createLine(paths.normal, 0x555555, true);
+            createLine(paths.curve, 0xff0000, false);
+            createLine(paths.knuckle, 0x0000ff, false);
+        }
+
+        document.getElementById('animSpeed').addEventListener('input', (e) => {
+            document.getElementById('val-animSpeed').innerText = parseFloat(e.target.value).toFixed(1);
+        });
+
+        document.getElementById('btn-shoot').addEventListener('click', () => {
+            isAnimating = true;
+            currentFrame = 0;
+        });
+
+        const ids = ['posX', 'posY', 'v0', 'angle', 'spin', 'wobble', 'windSpeed', 'windDir'];
+        ids.forEach(id => {
+            document.getElementById(id).addEventListener('input', (e) => {
+                document.getElementById(`val-${id}`).innerText = e.target.value;
+                isAnimating = false; 
+                if (id === 'posX' || id === 'posY') {
+                    updateMinimapDot();
+                    resetCamera();
+                }
+                calculatePhysics();
+            });
+        });
+
+        const minimap = document.getElementById('minimap-container');
+        const dot = document.getElementById('minimap-dot');
+        
+        function updateMinimapDot() {
+            const px = parseFloat(document.getElementById('posX').value);
+            const py = parseFloat(document.getElementById('posY').value);
+            dot.style.bottom = `${(px / 100) * 100}%`;
+            dot.style.left = `${((py + 40) / 80) * 100}%`;
+        }
+
+        minimap.addEventListener('mousedown', (e) => {
+            const rect = minimap.getBoundingClientRect();
+            const updateFromMouse = (e) => {
+                let x = Math.max(0, Math.min(e.clientX - rect.left, rect.width));
+                let y = Math.max(0, Math.min(e.clientY - rect.top, rect.height));
+                
+                let calcPx = 100 - (y / rect.height) * 100;
+                let calcPy = (x / rect.width) * 80 - 40;
+                
+                document.getElementById('posX').value = Math.max(5, Math.round(calcPx));
+                document.getElementById('posY').value = Math.round(calcPy);
+                document.getElementById('val-posX').innerText = document.getElementById('posX').value;
+                document.getElementById('val-posY').innerText = document.getElementById('posY').value;
+                
+                isAnimating = false;
+                updateMinimapDot();
+                resetCamera();
+                calculatePhysics();
+            };
+            updateFromMouse(e);
+            
+            const onMouseMove = (e) => updateFromMouse(e);
+            const onMouseUp = () => {
+                document.removeEventListener('mousemove', onMouseMove);
+                document.removeEventListener('mouseup', onMouseUp);
+            };
+            document.addEventListener('mousemove', onMouseMove);
+            document.addEventListener('mouseup', onMouseUp);
+        });
+
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            
+            if (isAnimating && paths.normal.length > 0) {
+                const maxFrames = Math.max(paths.normal.length, paths.curve.length, paths.knuckle.length);
+                const speedMult = parseFloat(document.getElementById('animSpeed').value);
+                
+                if (currentFrame < maxFrames - 1) {
+                    currentFrame += speedMult;
+                }
+                
+                const setPos = (mesh, path) => {
+                    let idx = Math.min(Math.floor(currentFrame), path.length - 1);
+                    mesh.position.copy(path[idx]);
+                };
+                
+                setPos(normalBall, paths.normal);
+                setPos(curveBall, paths.curve);
+                setPos(knuckleBall, paths.knuckle);
+
+                if (document.getElementById('cam-follow').checked) {
+                    controls.target.copy(normalBall.position);
+                }
+            }
+            
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+        
+        updateMinimapDot();
+        resetCamera();
+        calculatePhysics();
+        animate();
+    </script>
+</body>
+</html>
